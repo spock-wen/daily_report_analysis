@@ -64,4 +64,23 @@ const NON_ROOKIE_WRONG = [
   ['新秀 20 个，非新秀 20 个。', '新秀 20 \\+ 非新秀 20 = 40'],
 ];
 
-module.exports = { RERUN_78_DETAILED, RERUN_78_ENTRIES, RERUN_78_FACTS, QA_ROUND3_CASES: cases, NON_ROOKIE_OK, NON_ROOKIE_WRONG };
+// PR #51 工程审首轮 P1（12:28 PM 退回）：严格绑定只认白名单连接词，比 main 的 12 字窗口窄，下面的错数 main 拦、59b1d2e 放行。
+// 回落 main 窗口（窗口内不许有数字）后须照拦（[原文, 须命中的 finding 正则源]）；同句式写对数字须放行。
+const REVIEW_P1_WRONG = [
+  ['非新秀项目明显减少，只剩 35 个。', '本月非新秀应为 20（总项目 − 新秀），实为 35'],
+  ['本月非新秀仅剩 35 个。', '本月非新秀应为 20（总项目 − 新秀），实为 35'],
+  ['非新秀减少到 35 个。', '本月非新秀应为 20（总项目 − 新秀），实为 35'],
+  ['非新秀项目共计 35 个。', '本月非新秀应为 20（总项目 − 新秀），实为 35'],
+  ['新秀高达 110 个，非新秀仅剩 23 个。', '本月非新秀应为 20（总项目 − 新秀），实为 23'],
+  ['非新秀只剩下 35 个，新秀 113 个。', '本月非新秀应为 20（总项目 − 新秀），实为 35'],
+];
+const REVIEW_P1_OK = [
+  '非新秀项目明显减少，只剩 20 个。',
+  '本月非新秀仅剩 20 个。',
+  '非新秀减少到 20 个。',
+  '非新秀项目共计 20 个。',
+  '新秀高达 113 个，非新秀仅剩 20 个。',
+  '上月非新秀只剩 35 个。',
+];
+
+module.exports = { RERUN_78_DETAILED, RERUN_78_ENTRIES, RERUN_78_FACTS, QA_ROUND3_CASES: cases, NON_ROOKIE_OK, NON_ROOKIE_WRONG, REVIEW_P1_WRONG, REVIEW_P1_OK };

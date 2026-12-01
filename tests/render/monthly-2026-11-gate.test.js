@@ -305,6 +305,16 @@ test('第 4 轮（PM 裁定①）：「非新秀 20 个」放行；main 原把�
   }
 });
 
+test('PR #51 工程审 P1：严格绑定没命中时回落 main 窗口（窗口内不许有数字），main 拦得住的非新秀错数照拦', () => {
+  for (const [value, source] of R4.REVIEW_P1_WRONG) {
+    const findings = b7(value);
+    assert.ok(findings.some(finding => new RegExp(source).test(finding.message)), `${value} → ${JSON.stringify(findings)}`);
+  }
+  for (const value of R4.REVIEW_P1_OK) assert.deepEqual(b7(value), [], value);
+  // 回落窗口不许跨数字：78 原句仍绑 20，不会跳到 77。
+  assert.deepEqual(b7('本月新秀数达到 113 个，非新秀项目数为 20，另有 77 个项目实现两天及以上的重复上榜'), []);
+});
+
 test('第 4 轮：其余计数类事实渲染出的数字也按两个来源比对口径', () => {
   const ok = render({ d: '上月总项目数为 {{f6:prev_total_projects}}，本月 {{f1:total_projects}} 个。' });
   assert.deepEqual(checkB7(
@@ -330,14 +340,13 @@ test('第 4 轮：起点词「从 / 由 + 上月」只管其后第一个数字�
 });
 
 // 测试单第 3 轮自补例 X1–X15、C1–C6：带渲染记录（B7 + B10）结果须与期望一致；纯文本 B7 也须一致，
-// 唯一例外 X12 纯文本：「非新秀较上月减少，仅 35 个」的 35 在逗号后，第 4 轮起不跨逗号取数，纯文本下不再认作非新秀数
-// （main 同样 PASS，不破下限）；带渲染记录时仍由 role=prev_prior 与「未写口径按本月读」冲突拦下。
+// X12 纯文本：工程审 P1 回落 main 窗口后，「非新秀较上月减少，仅 35 个」的 35 照 main 窗口取到，纯文本也 FAIL（与 ede95b5 一致）。
 for (const [id, expect, desc, text, entries] of R4.QA_ROUND3_CASES) {
   test(`测试单第 3 轮 ${id}（${desc}）→ ${expect}`, () => {
     const withRole = qaCheck(text, entries.length ? entries.map(entry => ({ ...entry })) : null);
     assert.equal(withRole.length > 0 ? 'FAIL' : 'PASS', expect, JSON.stringify(withRole));
     const textOnly = qaCheck(text, null);
-    assert.equal(textOnly.length > 0 ? 'FAIL' : 'PASS', id === 'X12' ? 'PASS' : expect, JSON.stringify(textOnly));
+    assert.equal(textOnly.length > 0 ? 'FAIL' : 'PASS', expect, JSON.stringify(textOnly));
   });
 }
 
