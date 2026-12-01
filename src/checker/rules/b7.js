@@ -188,6 +188,87 @@ function checkHtml(ctx, doc) {
   return findings;
 }
 
+// ─── 月报新秀 / 非新秀 口径判定（PR #50 第 3 轮） ───────────────────────────────
+// 每个新秀 / 非新秀计数有两个互相独立的口径来源：
+//   A. 渲染记录 role：数字由 {{f:role}} 渲染而来时，role 为 prev_new / prev_prior / prev_total_projects
+//      即上月，new / prior / total_projects / recurring 即本月；没有渲染记录或 role 不属上述集合则无此来源。
+//   B. 句中口径（读者看到的口径）：「上月 / 上个月」为上月，「本月 / 当月」为本月（「本月之前已上榜」里的
+//      「本月」是分类名，不算口径词）。绑定方式只有两种：
+//      - 比较参照：口径词紧跟在比较词（比 / 较 / 相比 / 对比 / 低于 / 高于 / 少于 / 多于 / 超过 / 不及 / 同比 / 环比）
+//        之后，或写成「与 / 和 / 跟 / 同 + 口径词 + 相比 / 比较 / 对比 / 相较 / 比」，如「比上月的 99 个新秀」
+//        「低于上月的 741908 星」：它只绑定同一分句（，、；。等为界）里其后的第一个数字，即参照数本身，
+//        其它数字一概不受它影响；同分句后面没有数字（「对比上月，新秀 100 个」「与上月相比，新秀 99 个」）
+//        则什么都不绑。
+//      - 范围口径词：其余口径词绑定同一句（。！？；换行为界）里它之后的数字，直到下一个范围口径词为止，
+//        即每个数字取它前面同一句里最近的那个范围口径词。
+//      - 月内分段词（上旬 / 中旬 / 下旬 / 月初 / 月中 / 月底 / 月末 / 首周 / 第 N 周 / 前 N 天）也是范围口径词，
+//        口径为「月内分段」：这类数字是本月的一部分，不逐项对本月全月事实、不配对，只受 main 的检查；
+//        引 prev_* 事实同样算冲突。
+//      - 句中没有绑定到口径词的数字，读者按本月理解：句中口径 = 本月（与 main 默认一致）。
+// 判定：句中口径为准。A 与句中口径不一致 → FAIL（口径冲突）；没有 A 时只用句中口径。
+//       所以 role=prev_* 的数字必须写在「上月」口径下，否则冲突；role 只用来验证，从不替句子改口径。
+// 上月口径的数字逐项对上月事实（prevMonthStats.rookies / priorProjects），成对时和要等于上月总项目；
+// 本月口径的数字逐项对本月事实（rookiesCount / 总项目 − 新秀），成对和 = 本月总项目、单个不得大于本月总项目
+// （后两条与 main 相同）。上月事实不全时上月口径一律按本月口径核。
+// 下限：main 的每条新秀 / 非新秀 finding 原样算出，只有当它涉及的每个数字都是无冲突的上月口径、
+// 且逐项等于上月事实（成对时和 = 上月总项目）才不报——也就是「上月数写对了」这一种。其余一律保留，
+// 新版在此之上再加口径冲突、上月逐项核与逐句成对核，所以 main 拦的句子新版不会放行。
+const PREV_COUNT_ROLES = new Set(['prev_new', 'prev_prior', 'prev_total_projects']);
+const CURRENT_COUNT_ROLES = new Set(['new', 'prior', 'total_projects', 'recurring']);
+const PERIOD_WORD_RE = /上(?:个)?月(?![初中底末])|(?:本|当)月(?!之前|以前|[初中底末])|上旬|中旬|下旬|(?:[上本当]月|\d+\s*月)?(?:月初|月中|月底|月末)|首周|第\s*[一二三四五1-5]\s*周|前\s*\d+\s*[天日]/g;
+const COMPARATOR_RE = /(?:比|较|相比|对比|低于|高于|少于|多于|超过|不及|同比|环比)\s*$/;
+const PAIRED_COMPARATOR_BEFORE_RE = /[与和跟同]\s*$/;
+const PAIRED_COMPARATOR_AFTER_RE = /^\s*(?:相比|比较|对比|相较|比)/;
+const SENTENCE_SEP_RE = /[。！？!?；;\n]/;
+const CLAUSE_SEP_RE = /[，,、；;。！？!?\n]/;
+
+function bindTextPeriods(text) {
+  // 返回 Map<数字起点, 'prev' | 'current'>：每个数字在句中绑定到的口径词（没有则不在表里）。
+  const bound = new Map();
+  const numbers = [];
+  const numberRe = /\d[\d,]*(?:\.\d+)?/g;
+  let match;
+  while ((match = numberRe.exec(text)) !== null) numbers.push(match.index);
+  const words = [];
+  PERIOD_WORD_RE.lastIndex = 0;
+  while ((match = PERIOD_WORD_RE.exec(text)) !== null) {
+    const period = /旬|月初|月中|月底|月末|周|[天日]$/.test(match[0]) ? 'partial'
+      : (match[0].startsWith('上') ? 'prev' : 'current');
+    const end = match.index + match[0].length;
+    const before = text.slice(Math.max(0, match.index - 4), match.index);
+    const comparison = COMPARATOR_RE.test(before)
+      || (PAIRED_COMPARATOR_BEFORE_RE.test(before) && PAIRED_COMPARATOR_AFTER_RE.test(text.slice(end, end + 4)));
+    words.push({ index: match.index, end, period, comparison });
+  }
+  const sentenceOf = (offset) => {
+    let start = offset;
+    while (start > 0 && !SENTENCE_SEP_RE.test(text[start - 1])) start -= 1;
+    return start;
+  };
+  const referenceNumbers = new Map();
+  for (const word of words) {
+    if (!word.comparison) continue;
+    let end = word.end;
+    while (end < text.length && !CLAUSE_SEP_RE.test(text[end])) end += 1;
+    const ref = numbers.find(offset => offset >= word.end && offset < end);
+    if (ref !== undefined) referenceNumbers.set(ref, word.period);
+  }
+  for (const offset of numbers) {
+    if (referenceNumbers.has(offset)) {
+      bound.set(offset, referenceNumbers.get(offset));
+      continue;
+    }
+    const start = sentenceOf(offset);
+    let period = null;
+    for (const word of words) {
+      if (word.comparison || word.index < start || word.end > offset) continue;
+      period = word.period;
+    }
+    if (period) bound.set(offset, period);
+  }
+  return bound;
+}
+
 function checkMonthlyCombinations(ctx, doc, item, findings) {
   const metrics = ctx.metrics;
   if (ctx.level !== 'monthly' || !metrics) return;
@@ -210,62 +291,197 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
     }));
   };
 
-  const collect = (patterns) => {
-    const values = [];
-    let match;
-    for (const re of patterns) {
-      while ((match = re.exec(text)) !== null) {
-        const value = Number(match[1]);
-        if (Number.isFinite(value)) values.push({ value, quote: match[0] });
-      }
+  const prevNew = Number.isFinite(prev.rookies) ? prev.rookies : null;
+  const prevPrior = Number.isFinite(prev.priorProjects)
+    ? prev.priorProjects
+    : (Number.isFinite(prev.projects) && prevNew !== null ? prev.projects - prevNew : null);
+  const prevTotal = Number.isFinite(prev.projects) && prev.projects > 0 ? prev.projects : null;
+  const prevKnown = prevNew !== null && prevPrior !== null && prevTotal !== null;
+
+  // 来源 A：渲染记录 role（按 entry.text 在本字段里顺序定位）。
+  const roleByOffset = new Map();
+  if (item.path && Array.isArray(ctx.renderMap?.entries)) {
+    let cursor = 0;
+    for (const entry of ctx.renderMap.entries) {
+      if (!entry || !entry.factId || String(entry.path || '') !== String(item.path)) continue;
+      const entryText = String(entry.text === undefined || entry.text === null ? '' : entry.text);
+      if (!entryText) continue;
+      const index = text.indexOf(entryText, cursor);
+      if (index < 0) continue;
+      cursor = index + entryText.length;
+      if (entry.role) roleByOffset.set(index, entry.role);
     }
-    return values;
+  }
+  // 来源 B：句中绑定口径词。
+  const textPeriod = bindTextPeriods(text);
+  const scopeCache = new Map();
+  const scopeOf = (valueOffset) => {
+    if (scopeCache.has(valueOffset)) return scopeCache.get(valueOffset);
+    const role = roleByOffset.get(valueOffset);
+    const fromRole = PREV_COUNT_ROLES.has(role) ? 'prev' : (CURRENT_COUNT_ROLES.has(role) ? 'current' : null);
+    const fromText = textPeriod.get(valueOffset) || null;
+    const textScope = fromText || 'current';
+    const conflict = Boolean(fromRole && fromRole !== (textScope === 'partial' ? 'current' : textScope));
+    const period = textScope === 'prev' && prevKnown ? 'prev' : (textScope === 'partial' ? 'partial' : 'current');
+    const scope = { period, conflict, role, fromRole, fromText };
+    scopeCache.set(valueOffset, scope);
+    return scope;
+  };
+  const sentenceStart = (offset) => {
+    let start = offset;
+    while (start > 0 && !SENTENCE_SEP_RE.test(text[start - 1])) start -= 1;
+    return start;
   };
 
+  // 新秀 / 非新秀计数（按数字起点去重；「非新秀」不算新秀）。
+  const mentions = new Map();
+  const addMentions = (patterns, kind) => {
+    for (const re of patterns) {
+      re.lastIndex = 0;
+      let match;
+      while ((match = re.exec(text)) !== null) {
+        const value = Number(match[1]);
+        if (!Number.isFinite(value)) continue;
+        const valueOffset = match.index + match[0].search(/\d/);
+        if (mentions.has(valueOffset)) continue;
+        mentions.set(valueOffset, { kind, value, quote: match[0], valueOffset, sentence: sentenceStart(valueOffset) });
+      }
+    }
+  };
+  addMentions([
+    /(?<![\d,.])(\d+)\s*个(?:项目)?\s*(?:本月|当月)?\s*(?:之前已上榜|非新秀)/g,
+    /(?:之前已上榜|非新秀)[^。；\n]{0,12}(?<![\d,.])(\d+)\s*个/g,
+  ], 'prior');
+  addMentions([
+    /(\d+)\s*个\s*(?:新项目|新秀)/g,
+    /(?<!非)(?:新项目|新秀)\s*(\d+)\s*个/g,
+  ], 'new');
+  const ordered = [...mentions.values()].sort((left, right) => left.valueOffset - right.valueOffset);
+  const prevFact = kind => (kind === 'new' ? prevNew : prevPrior);
+  const label = kind => (kind === 'new' ? '新秀' : '非新秀');
+
+  // 1) 口径冲突。
+  for (const mention of ordered) {
+    const scope = scopeOf(mention.valueOffset);
+    if (!scope.conflict) continue;
+    const written = scope.fromText === 'prev' ? '句中写作上月'
+      : (scope.fromText === 'partial' ? '句中写作月内分段' : (scope.fromText ? '句中写作本月' : '句中未写口径（按本月读）'));
+    push(mention.quote, `口径冲突：${label(mention.kind)} ${mention.value} ${written}，所引事实 role=${scope.role}（${scope.fromRole === 'prev' ? '上月' : '本月'}）`);
+  }
+  // 2) 逐项对事实：上月口径对 prevMonthStats，本月口径对本月新秀 / 非新秀。
+  const currentFact = kind => (kind === 'new' ? rookies : prior);
+  for (const mention of ordered) {
+    if (scopeOf(mention.valueOffset).period === 'prev') {
+      const expected = prevFact(mention.kind);
+      if (mention.value !== expected) {
+        push(mention.quote, `上月${label(mention.kind)}应为 ${expected}（prevMonthStats），实为 ${mention.value}`);
+      }
+      continue;
+    }
+    if (scopeOf(mention.valueOffset).period === 'partial') continue;
+    const expected = currentFact(mention.kind);
+    if (Number.isFinite(expected) && mention.value !== expected) {
+      push(mention.quote, `本月${label(mention.kind)}应为 ${expected}（${mention.kind === 'new' ? 'rookiesCount' : '总项目 − 新秀'}），实为 ${mention.value}`);
+    }
+  }
+  // 「上月数写对了」：无冲突的上月口径，且等于上月事实。main 的 finding 只有全部涉及数字都满足才不报。
+  const correctPrev = (valueOffset) => {
+    const mention = mentions.get(valueOffset);
+    if (!mention) return false;
+    const scope = scopeOf(valueOffset);
+    return scope.period === 'prev' && !scope.conflict && mention.value === prevFact(mention.kind);
+  };
+  const exemptPair = (newOffset, priorOffset, sum) =>
+    correctPrev(newOffset) && correctPrev(priorOffset) && sum === prevTotal
+    && mentions.get(newOffset).kind === 'new' && mentions.get(priorOffset).kind === 'prior';
+
   if (Number.isFinite(total)) {
-    const comboRe = /(\d+)\s*个(?:新项目|新秀)[^。；\n]{0,16}(?:之外|以外)[^。；\n]{0,8}(?:还有|另有)\s*(\d+)\s*个[^。；\n]{0,12}(?:之前已上榜|非新秀)/g;
+    // 3) main 原逻辑逐条复算（同样的正则、同样的取对方式、同样的消息），只按上面的条件豁免。
+    const comboRe = /(\d+)\s*个(?:新项目|新秀)[^。；\n]{0,16}(?:之外|以外)[^。；\n]{0,8}(?:还有|另有)\s*(\d+)\s*个[^。；\n]{0,12}(?:之前已上榜|非新秀)/dg;
     let comboMatched = false;
+    const comboOffsets = new Set();
     let match;
     while ((match = comboRe.exec(text)) !== null) {
       comboMatched = true;
       const newCount = Number(match[1]);
       const priorCount = Number(match[2]);
-      if (newCount + priorCount !== total) {
-        push(match[0], `新秀 ${newCount} + 非新秀 ${priorCount} = ${newCount + priorCount}，不等于总项目 ${total}`);
+      const newOffset = match.indices[1][0];
+      const priorOffset = match.indices[2][0];
+      comboOffsets.add(newOffset);
+      comboOffsets.add(priorOffset);
+      const sum = newCount + priorCount;
+      const bothPrev = scopeOf(newOffset).period === 'prev' && scopeOf(priorOffset).period === 'prev';
+      if (sum !== total && !exemptPair(newOffset, priorOffset, sum)) {
+        push(match[0], `新秀 ${newCount} + 非新秀 ${priorCount} = ${sum}，不等于总项目 ${total}`);
+      }
+      if (bothPrev && sum !== prevTotal) {
+        push(match[0], `新秀 ${newCount} + 非新秀 ${priorCount} = ${sum}，不等于上月总项目 ${prevTotal}`);
       }
     }
 
+    const mainCollect = (patterns) => {
+      const values = [];
+      for (const re of patterns) {
+        re.lastIndex = 0;
+        let found;
+        while ((found = re.exec(text)) !== null) {
+          const value = Number(found[1]);
+          if (Number.isFinite(value)) values.push({ value, offset: found.index + found[0].search(/\d/) });
+        }
+      }
+      return values;
+    };
     if (!comboMatched) {
-      const newCounts = collect([
-        /(\d+)\s*个\s*(?:新项目|新秀)/g,
-        /(?:新项目|新秀)\s*(\d+)\s*个/g,
-      ]);
-      const priorCounts = collect([
+      const mainNew = mainCollect([/(\d+)\s*个\s*(?:新项目|新秀)/g, /(?:新项目|新秀)\s*(\d+)\s*个/g]);
+      const mainPrior = mainCollect([
         /(?<![\d,.])(\d+)\s*个(?:项目)?\s*(?:本月|当月)?\s*(?:之前已上榜|非新秀)/g,
         /(?:之前已上榜|非新秀)[^。；\n]{0,12}(?<![\d,.])(\d+)\s*个/g,
       ]);
-      if (newCounts.length > 0 && priorCounts.length > 0) {
-        const newCount = newCounts[0].value;
-        const priorCount = priorCounts[0].value;
-        if (newCount + priorCount !== total) {
-          push(`${newCount} 个新秀，${priorCount} 个非新秀`, `新秀 ${newCount} + 非新秀 ${priorCount} = ${newCount + priorCount}，不等于总项目 ${total}`);
+      if (mainNew.length > 0 && mainPrior.length > 0) {
+        const [n, p] = [mainNew[0], mainPrior[0]];
+        const sum = n.value + p.value;
+        if (sum !== total && !exemptPair(n.offset, p.offset, sum)) {
+          push(`${n.value} 个新秀，${p.value} 个非新秀`, `新秀 ${n.value} + 非新秀 ${p.value} = ${sum}，不等于总项目 ${total}`);
         }
       }
     }
 
+    // 4) 逐句成对核（main 只核全文第一对）：每句第一个新秀与第一个非新秀，
+    //    两个都是上月口径 → 和对上月总项目；两个都是本月口径 → 和对本月总项目；口径混用不配对（各自已逐项核）。
+    const sentences = new Set();
+    for (const mention of ordered) {
+      if (mention.kind !== 'new' || comboOffsets.has(mention.valueOffset) || sentences.has(mention.sentence)) continue;
+      sentences.add(mention.sentence);
+      const partner = ordered.find(other => other.kind === 'prior' && other.sentence === mention.sentence
+        && !comboOffsets.has(other.valueOffset));
+      if (!partner) continue;
+      const left = scopeOf(mention.valueOffset).period;
+      const right = scopeOf(partner.valueOffset).period;
+      if (left !== right || left === 'partial') continue;
+      const expected = left === 'prev' ? prevTotal : total;
+      const sum = mention.value + partner.value;
+      if (sum !== expected) {
+        push(
+          `${mention.value} 个新秀，${partner.value} 个非新秀`,
+          `新秀 ${mention.value} + 非新秀 ${partner.value} = ${sum}，不等于${left === 'prev' ? '上月' : ''}总项目 ${expected}`
+        );
+      }
+    }
+
+    // 5) main 的「部分大于总项目」：只豁免写对了的上月数。
     const tooLargeRe = /(\d+)\s*个(?:本月|当月)?\s*(?:新项目|新秀|之前已上榜|非新秀)/g;
     while ((match = tooLargeRe.exec(text)) !== null) {
       const value = Number(match[1]);
-      if (value > total) push(match[0], `部分 ${value} 大于总项目 ${total}`);
+      if (value > total && !correctPrev(match.index)) push(match[0], `部分 ${value} 大于总项目 ${total}`);
     }
 
     const tooLargeReverseRe = /(?:新项目|新秀|之前已上榜|非新秀)\s*(\d+)\s*个/g;
     while ((match = tooLargeReverseRe.exec(text)) !== null) {
       const value = Number(match[1]);
-      if (value > total) push(match[0], `部分 ${value} 大于总项目 ${total}`);
+      const valueOffset = match.index + match[0].search(/\d/);
+      if (value > total && !correctPrev(valueOffset)) push(match[0], `部分 ${value} 大于总项目 ${total}`);
     }
   }
-
   if (Number.isFinite(prior)) {
     const priorRe = /(?<![\d,.])(\d+)\s*个(?:项目)?\s*(?:本月|当月)?\s*之前已上榜/g;
     const priorReverseRe = /(?:本月|当月)之前已上榜[^。；\n]{0,12}(?<![\d,.])(\d+)\s*个/g;
