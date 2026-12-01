@@ -80,8 +80,12 @@ const SLOT_RULES = [
   // 月报新秀 / 非新秀 / 重复上榜：此前没有槽，数字落到同分句后面的「新面孔」等槽
   // （月11 nextMonthForecast「非新秀项目仅 {{f5:prior}} 个…由新面孔刷新」判成 new）。
   // 上月口径同槽（prev_new / prev_prior）。「新秀精选」是栏目名，不开槽。
-  { pattern: /非新秀/g, roles: ['prior', 'prev_prior'] },
-  { pattern: /(?<!非)新秀(?!精选)/g, roles: ['new', 'prev_new'] },
+  // 「N 个非新秀 / N 个新秀」数字在词前：槽起点落在数字上（同「N 天的在榜」）。否则组合句
+  // 「113 个新秀之外还有 {{f5:prior}} 个非新秀」里 f5 的最近前置槽是前面的「新秀」，被判成 new。
+  { pattern: /(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+)\s*个(?:项目)?\s*非新秀/g, roles: ['prior', 'prev_prior'] },
+  { pattern: /(?<!(?:\}\}|\d)\s*个(?:项目)?\s*)非新秀/g, roles: ['prior', 'prev_prior'] },
+  { pattern: /(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+)\s*个\s*新秀(?!精选)/g, roles: ['new', 'prev_new'] },
+  { pattern: /(?<!(?:\}\}|\d)\s*个\s*)(?<!非)新秀(?!精选)/g, roles: ['new', 'prev_new'] },
   // 重复上榜（两天及以上）是 recurring，不是非新秀；提示词第 7 条禁止混用。
   { pattern: /重复上榜|两天及以上/g, roles: ['recurring'] },
   // 「连续在榜 N 个」是在榜项目个数（kept）。「连续 N 天」是天数，不是个数。
