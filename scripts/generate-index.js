@@ -12,6 +12,7 @@ const path = require('path');
 const utils = require('../src/utils');
 const { renderHomeV3 } = require('../src/generator/home-v3-view-model');
 const { readerPeriodHref } = require('../src/generator/report-nav');
+const { monthlyHeadline } = require('../src/generator/monthly-v3-view-model');
 
 async function generateIndex() {
   console.log('\n' + '='.repeat(60));
@@ -200,12 +201,16 @@ function collectReportsData() {
         theme = themeInsights.theme;
       }
 
+      // 卡片「收录 / 月星」与月报正文页头同一函数取数（monthlyHeadline），不再各算各的。
+      const headline = monthlyHeadline({ ...data, month });
+
       reportsData.monthly.push({
         month,
         date: month,
         title: `GitHub AI Trending 月报 - ${month}`,
         type: 'monthly',
-        projectCount: data.aggregation?.totalProjects || data.projects?.length || 0,
+        projectCount: headline.totalProjects,
+        newStarsDisplay: headline.newStarsDisplay,
         aiProjectCount: data.aggregation?.aiProjects || data.projects?.filter(p => p.isAI).length || 0,
         avgStars: data.aggregation?.topGainers?.length > 0 || data.projects?.length > 0
           ? calculateAvgStars(data.aggregation?.topGainers || data.projects || [])

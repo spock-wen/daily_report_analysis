@@ -27,7 +27,7 @@ const {
   renderWeekBarsSvg,
   weekBarsFootnote,
 } = require('./wmh-svg-charts');
-const { latestReportHref } = require('./report-nav');
+const { readerNavPaths, readerPeriodHref } = require('./report-nav');
 const { pickProjectBlurb } = require('./daily-v3-copy');
 
 const TEMPLATE_PATH = nodePath.join(TEMPLATE_DIR, 'monthly.mustache');
@@ -299,11 +299,37 @@ function introCards(month, data) {
   return map;
 }
 
-function buildViewModel(data) {
+function resolveMonthlyMetrics(data) {
   const month = data.month || data.date;
-  const metrics = data._metrics
+  return data._metrics
     || monthlyMetrics.computeMonthlyMetrics(month)
     || {};
+}
+
+/**
+ * 月报页头「收录 N 项目 ｜ 月度新增星 X」的唯一口径（代码算，不调模型）。
+ * 首页月报卡也调用这里，保证卡片数字与月报正文同源：不能再用 aggregation.totalProjects
+ * （138 含聚合口径的重复/非日榜项）或 topGainers 累计星均值（266.6k 不是新增星）。
+ */
+function monthlyHeadline(data, metricsIn) {
+  const metrics = metricsIn || resolveMonthlyMetrics(data);
+  const stats = {
+    ...(metrics.stats || {}),
+    ...(data.stats || {}),
+  };
+  const top = (metrics.monthTop || data.monthTop || metrics.top || []).slice(0, 12);
+  const newStarsTotal = metrics.newStarsTotal ?? stats.newStarsTotal ?? 0;
+  const totalProjects = stats.totalProjects || metrics.stats?.totalProjects || top.length;
+  return {
+    totalProjects,
+    newStarsTotal,
+    newStarsDisplay: formatCount(newStarsTotal),
+  };
+}
+
+function buildViewModel(data) {
+  const month = data.month || data.date;
+  const metrics = resolveMonthlyMetrics(data);
   const ai = data.aiInsights || {};
   const prevMonth = history.getPrevMonth(month);
   const prevBrief = prevMonth ? history.readMonthlyBrief(prevMonth) : null;
@@ -321,11 +347,12 @@ function buildViewModel(data) {
   const dropList = metrics.dropList || data.dropList || [];
   const dropListNote = metrics.dropListNote || data.dropListNote;
 
-  const newStars = metrics.newStarsTotal ?? stats.newStarsTotal ?? 0;
+  const headline = monthlyHeadline(data, metrics);
+  const newStars = headline.newStarsTotal;
   const prevStars = prev.newStarsTotal || 0;
   const starsRate = pctChange(newStars, prevStars);
   const rookiesCount = metrics.rookiesCount ?? stats.newProjects ?? rookies.length;
-  const totalProjects = stats.totalProjects || metrics.stats?.totalProjects || top.length;
+  const totalProjects = headline.totalProjects;
   const rookieShare = totalProjects > 0 ? Math.round((rookiesCount / totalProjects) * 1000) / 10 : 0;
   const prevRookieShare = prev.projects > 0 ? Math.round((prev.rookies / prev.projects) * 1000) / 10 : 0;
   const top5Share = metrics.top5Share ?? stats.top5Share ?? 0;
@@ -349,11 +376,15 @@ function buildViewModel(data) {
   const domainRows = domainRowsFromAgg(currAgg, prevAgg);
   const insights = buildInsights(ai, dropList, dropListNote, domainRows);
 
-  const weekBars = weekThemes.slice(0, 4).map(w => ({
-    week: w.week,
-    theme: (w.theme || '主题待补').slice(0, 48),
-    href: `../weekly/github-weekly-${w.week}.html`,
-  }));
+  // 周主题条只链已发布正式周报；缺正式名 / 仅 .FAIL / 红条时不出链。
+  const weekBars = weekThemes.slice(0, 4).map(w => {
+    const rel = readerPeriodHref('weekly', w.week);
+    return {
+      week: w.week,
+      theme: (w.theme || '主题待补').slice(0, 48),
+      href: rel ? `../${rel}` : '',
+    };
+  });
 
   // 四周新增柱：按周主题对应周 brief 的 todayStars 合计
   const weekStarBars = weekBars.map(w => {
@@ -393,14 +424,12 @@ function buildViewModel(data) {
     };
   });
 
-  const monthWeeks = history.getWeeksInMonth(month) || [];
-  const weeklyFallback = monthWeeks.length ? monthWeeks[monthWeeks.length - 1] : null;
-  const paths = {
-    home: '../index.html',
-    daily: latestReportHref('daily', { prefix: '../', fallbackId: `${month}-01` }),
-    weekly: latestReportHref('weekly', { prefix: '../', fallbackId: weeklyFallback }),
-    monthly: latestReportHref('monthly', { prefix: '../', fallbackId: month }),
-  };
+  // 生成正式页时本期文件尚未落盘：PASS 页把本期当作已发布（导航「月报」指向本页），
+  // FAIL 审阅页不算，仍回落到最近一篇已发布月报。
+  const paths = readerNavPaths({
+    prefix: '../',
+    self: data.isFail === true ? null : { kind: 'monthly', id: month },
+  });
 
   const kpiRows = [
     { label: '月度新增星', value: `${formatCount(newStars)}${starsRate != null ? `（${formatPct(starsRate, 0)}）` : ''}` },
@@ -512,6 +541,7 @@ function renderMonthlyV3(data) {
 
 module.exports = {
   buildViewModel,
+  monthlyHeadline,
   renderMonthlyV3,
   explainProjectIntro,
 };

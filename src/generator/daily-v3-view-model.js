@@ -9,12 +9,12 @@ const paths = require('../utils/path');
 const { DEFAULT_PHRASES, computeHypeIndex, defaultProjectText, stripRepoPrefix, buildDefaultOneSentence, buildDefaultDescZh, hasLongSubstringOverlap, isPrevYesterday } = require('./daily-v3-text');
 const { normalizeCjkSpacing, pickProjectBlurb, ratioPhrase } = require('./daily-v3-copy');
 const {
-  latestReportHref,
   wikiIndexHref,
   buildNav,
   readerPeriodHref,
-  latestReaderPeriodHref,
   latestReaderPeriodId,
+  resolveReaderPeriodHref,
+  readerNavPaths,
 } = require('./report-nav');
 
 const TEMPLATE_DIR = nodePath.join(__dirname, '..', '..', 'templates', 'daily-v3');
@@ -1027,15 +1027,15 @@ function monthlyRelatedItem(id) {
   return { href: '', title: `${id} 月报`, sub: '审阅中' };
 }
 
-function buildArchive({ date, weekLabel, priorDates }) {
+function buildArchive({ date, weekLabel, priorDates, self }) {
   const dailyFiles = listReportFiles(nodePath.join(paths.REPORTS_DIR, 'daily'));
-  const weeklyFiles = listReportFiles(nodePath.join(paths.REPORTS_DIR, 'weekly'));
-  const weekHref = weekLabel
-    ? `../weekly/github-weekly-${weekLabel}.html`
-    : latestReportHref('weekly', { prefix: '../' });
+  // 当周正式周报未发布时，链最近一篇已发布周报（用户规则 2026-11-21；与首页 readerPeriodHref 同口径）。
+  const weekResolved = resolveReaderPeriodHref('weekly', weekLabel, { prefix: '../' });
   const items = [
     { cls: '', href: '../index.html', label: '首页 · 总览' },
-    { cls: '', href: weekHref, label: weekLabel || '周报' },
+    weekResolved
+      ? { cls: '', href: weekResolved.href, label: weekResolved.id === weekLabel ? weekLabel : `${weekResolved.id} 周报` }
+      : { cls: '', href: '', label: weekLabel || '周报' },
   ];
   const currentFile = `github-ai-trending-${date}.html`;
   const priorList = (Array.isArray(priorDates) ? priorDates : []).filter(Boolean);
@@ -1045,6 +1045,8 @@ function buildArchive({ date, weekLabel, priorDates }) {
   for (const file of recent.slice(0, 5)) {
     const match = /^github-ai-trending-(\d{4}-\d{2}-\d{2})\.html$/.exec(file);
     if (!match) continue;
+    // 日报存档也只链正式页（缺正式名 / 红条不出链）；本页自身视为已发布。
+    if (!readerPeriodHref('daily', match[1], { self })) continue;
     items.push({
       cls: 'sub',
       href: file,
@@ -1055,13 +1057,14 @@ function buildArchive({ date, weekLabel, priorDates }) {
   if (!items.some(item => item.cls === 'sub')) {
     items.push({ cls: 'sub', href: currentFile, label: `${dateShort(date)} 日报`, cur: true });
   }
-  if (weeklyFiles.length) {
-    const match = /^github-weekly-(\d{4}-W\d{2})\.html$/.exec(weeklyFiles[0]);
-    if (match) items.push({ cls: '', href: `../weekly/${weeklyFiles[0]}`, label: `${match[1]} 周报` });
+  const latestWeeklyId = latestReaderPeriodId('weekly');
+  if (latestWeeklyId) {
+    items.push({ cls: '', href: `../${readerPeriodHref('weekly', latestWeeklyId)}`, label: `${latestWeeklyId} 周报` });
   }
   const prevWeek = weekLabel ? history.shiftISOWeek(weekLabel, -1) : null;
-  if (prevWeek) {
-    items.push({ cls: '', href: `../weekly/github-weekly-${prevWeek}.html`, label: `${prevWeek} 周报` });
+  const prevWeekRel = prevWeek ? readerPeriodHref('weekly', prevWeek) : null;
+  if (prevWeekRel) {
+    items.push({ cls: '', href: `../${prevWeekRel}`, label: `${prevWeek} 周报` });
   }
   const latestMonthlyId = latestReaderPeriodId('monthly');
   if (latestMonthlyId) items.push(monthlyArchiveItem(latestMonthlyId));
@@ -1298,20 +1301,22 @@ function buildViewModel(data) {
   });
 
   const weekLabel = date ? history.getISOWeekId(date) : '';
+  // 生成正式页时本页文件尚未落盘：PASS 页把本期日报当作已发布，FAIL 审阅页不算。
+  const selfPeriod = data.isFail === true ? null : { kind: 'daily', id: date };
   // 相关报告固定指上一 ISO 周 / 上一月，不跟随本期自身周期。
   const prevWeekLabel = weekLabel ? history.shiftISOWeek(weekLabel, -1) : null;
   const prevMonthLabel = history.getPrevMonth(String(date || '').slice(0, 7));
   const previousShort = dateShort(previousDate);
   const related = [
-    previousShort
+    previousShort && readerPeriodHref('daily', previousDate)
       ? {
           href: `github-ai-trending-${previousDate}.html`,
           title: `上期日报 ${previousShort}`,
           sub: `${formatCount(previousProjects.length)} 个项目`,
         }
       : null,
-    prevWeekLabel
-      ? { href: `../weekly/github-weekly-${prevWeekLabel}.html`, title: `${prevWeekLabel} 周报`, sub: '上周' }
+    prevWeekLabel && readerPeriodHref('weekly', prevWeekLabel)
+      ? { href: `../${readerPeriodHref('weekly', prevWeekLabel)}`, title: `${prevWeekLabel} 周报`, sub: '上周' }
       : null,
     prevMonthLabel
       ? monthlyRelatedItem(prevMonthLabel)
@@ -1446,20 +1451,18 @@ function buildViewModel(data) {
     dateShort: dateShort(date),
     brandHome: '../index.html',
     wikiHref: wikiIndexHref('../'),
-    nav: buildNav('daily', {
-      home: '../index.html',
-      daily: latestReportHref('daily', { prefix: '../', fallbackId: date }),
-      weekly: latestReportHref('weekly', { prefix: '../', fallbackId: weekLabel }),
-      monthly: latestReaderPeriodHref('monthly', { prefix: '../' }) || '',
-    }),
+    nav: buildNav('daily', readerNavPaths({ prefix: '../', self: selfPeriod })),
     toc: {},
-    week: {
-      label: weekLabel,
-      href: weekLabel ? `../weekly/github-weekly-${weekLabel}.html` : latestReportHref('weekly', { prefix: '../' }),
-    },
+    isoWeek: weekLabel,
+    // 面包屑：当周正式周报未发布时链最近一篇已发布周报；一篇都没有时不出链。
+    week: (() => {
+      const resolved = resolveReaderPeriodHref('weekly', weekLabel, { prefix: '../' });
+      if (resolved) return { label: resolved.id, href: resolved.href };
+      return { label: weekLabel || '周报', href: '' };
+    })(),
     scrapedAtLocal,
     generatedAtLocal,
-    archive: buildArchive({ date, weekLabel, priorDates: priorEntries.map(entry => entry.date) }),
+    archive: buildArchive({ date, weekLabel, priorDates: priorEntries.map(entry => entry.date), self: selfPeriod }),
     hero,
     verdict: {
       hypeScore: hypeIndex.score,

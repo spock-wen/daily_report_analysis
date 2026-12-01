@@ -44,12 +44,23 @@ function hasReaderFailChrome(html) {
 }
 
 /**
+ * 本页自身：生成正式页时文件尚未落盘，但 ContentGate 已 PASS、马上以正式名写出。
+ * 只有调用方显式传入 self（且不是 FAIL 审阅页）时才把本期当作已发布。
+ * @param {{ kind: string, id: string }|null|undefined} self
+ */
+function isSelfPeriod(kind, id, self) {
+  return Boolean(self && self.kind === kind && self.id === id);
+}
+
+/**
  * 正式 HTML 在盘上且正文没有 FAIL 红条时，返回相对 reports 根的路径；否则 null。
  * 不把 fallback 文件名当成读者链接。
+ * @param {{ self?: { kind: string, id: string }|null }} [opts]
  */
-function readerPeriodHref(kind, id) {
+function readerPeriodHref(kind, id, opts = {}) {
   if (!PERIOD_ID[kind] || !PERIOD_ID[kind].test(id)) return null;
   const rel = periodRel(kind, id);
+  if (isSelfPeriod(kind, id, opts.self)) return rel;
   const abs = nodePath.join(paths.reportsDir(), rel);
   if (!fs.existsSync(abs)) return null;
   const html = fs.readFileSync(abs, 'utf8');
@@ -57,39 +68,60 @@ function readerPeriodHref(kind, id) {
   return rel;
 }
 
+function readerPeriodIds(kind, opts = {}) {
+  const dir = nodePath.join(paths.reportsDir(), kind);
+  const ids = new Set();
+  if (fs.existsSync(dir)) {
+    for (const name of fs.readdirSync(dir)) {
+      const match = PERIOD_FILE_RE[kind].exec(name);
+      if (match) ids.add(match[1]);
+    }
+  }
+  if (opts.self && opts.self.kind === kind && PERIOD_ID[kind].test(opts.self.id)) {
+    ids.add(opts.self.id);
+  }
+  return [...ids].sort().reverse();
+}
+
 /**
- * 从新到旧找第一份可给读者的正式周/月报。
- * @param {'weekly'|'monthly'} kind
- * @param {{ prefix?: string }} [opts] prefix 默认 ''；日报/周报页用 '../'
+ * 从新到旧找第一份可给读者的正式日/周/月报（含 opts.self 指定的本页自身）。
+ * @param {'daily'|'weekly'|'monthly'} kind
+ * @param {{ prefix?: string, self?: { kind: string, id: string }|null }} [opts]
+ *   prefix 默认 ''；日报/周报/月报页用 '../'
  * @returns {string|null}
  */
 function latestReaderPeriodHref(kind, opts = {}) {
-  if (!PERIOD_FILE_RE[kind]) return null;
+  const id = latestReaderPeriodId(kind, opts);
+  if (!id) return null;
   const prefix = opts.prefix == null ? '' : opts.prefix;
-  const dirName = kind === 'daily' || kind === 'weekly' || kind === 'monthly' ? kind : null;
-  if (!dirName) return null;
-  const dir = nodePath.join(paths.reportsDir(), dirName);
-  if (!fs.existsSync(dir)) return null;
-  const ids = fs.readdirSync(dir)
-    .map(name => {
-      const match = PERIOD_FILE_RE[kind].exec(name);
-      return match ? match[1] : null;
-    })
-    .filter(Boolean)
-    .sort()
-    .reverse();
-  for (const id of ids) {
-    const href = readerPeriodHref(kind, id);
-    if (href) return `${prefix}${href}`;
+  return `${prefix}${periodRel(kind, id)}`;
+}
+
+function latestReaderPeriodId(kind, opts = {}) {
+  if (!PERIOD_FILE_RE[kind]) return null;
+  for (const id of readerPeriodIds(kind, opts)) {
+    if (readerPeriodHref(kind, id, opts)) return id;
   }
   return null;
 }
 
-function latestReaderPeriodId(kind) {
-  const href = latestReaderPeriodHref(kind);
-  if (!href || !PERIOD_FILE_RE[kind]) return null;
-  const match = PERIOD_FILE_RE[kind].exec(nodePath.basename(href));
-  return match ? match[1] : null;
+/**
+ * 读者向期次链接：preferredId 有正式页则用之；否则回退到不晚于 preferredId 的最近一篇已发布正式页。
+ * 用于日报「本周周报」：当周正式周报落盘前，不得链到尚不存在的当周文件（12-01 日报链 W49 即 404）。
+ * @returns {{ id: string, href: string }|null}
+ */
+function resolveReaderPeriodHref(kind, preferredId, opts = {}) {
+  const prefix = opts.prefix == null ? '' : opts.prefix;
+  if (preferredId) {
+    const href = readerPeriodHref(kind, preferredId, opts);
+    if (href) return { id: preferredId, href: `${prefix}${href}` };
+  }
+  for (const id of readerPeriodIds(kind, opts)) {
+    if (preferredId && id > preferredId) continue;
+    const href = readerPeriodHref(kind, id, opts);
+    if (href) return { id, href: `${prefix}${href}` };
+  }
+  return null;
 }
 
 /**
@@ -158,6 +190,23 @@ function homePeriodKind(kind, periodId, now = new Date()) {
 
 
 /**
+ * 四页主导航的链接表：首页 / 日报 / 周报 / 月报 全部走 readerPeriodHref 口径，
+ * 指向最新已发布正式页（含 self 指定的本页自身）；没有可链正式页时为 ''（模板渲染为不可点）。
+ * @param {{ prefix?: string, self?: { kind: string, id: string }|null }} [opts]
+ *   prefix：首页 ''，日/周/月报页 '../'
+ */
+function readerNavPaths(opts = {}) {
+  const prefix = opts.prefix == null ? '../' : opts.prefix;
+  const self = opts.self || null;
+  return {
+    home: `${prefix}index.html`,
+    daily: latestReaderPeriodHref('daily', { prefix, self }) || '',
+    weekly: latestReaderPeriodHref('weekly', { prefix, self }) || '',
+    monthly: latestReaderPeriodHref('monthly', { prefix, self }) || '',
+  };
+}
+
+/**
  * 四页主导航同一数据源：首页·日报·周报·月报（无 Wiki）。
  * @param {'home'|'daily'|'weekly'|'monthly'} active
  * @param {{ home: string, daily: string, weekly: string, monthly: string }} paths
@@ -183,6 +232,8 @@ module.exports = {
   readerPeriodHref,
   latestReaderPeriodHref,
   latestReaderPeriodId,
+  resolveReaderPeriodHref,
+  readerNavPaths,
   wikiIndexHref,
   todaySingapore,
   homePeriodKind,
