@@ -11,6 +11,7 @@
 #   ⑤ qa/cases_r11b 周月首页结构门（同类点各一 pass/fail）
 #   ⑥ qa/cases_r11c 趋势图结构门（同类点各一 pass/fail）
 #   ⑦ qa/cases_home_kind 首页 kind 相对日历（pass/fail）
+#   ⑧ 报告站三处：首页月报卡口径、四页导航 readerPeriodHref、日报周报链 + 晨检站内链（夹具，不碰已跟踪正式页）
 #
 # 用法：
 #   bash qa/run_all.sh
@@ -221,6 +222,14 @@ node qa/cases_home_kind/run_home_kind.js || HOME_KIND_CODE=$?
 GROUP_LINES+=("GROUP cases_home_kind exit=${HOME_KIND_CODE}")
 if [ "$HOME_KIND_CODE" -ne 0 ]; then
   UNKNOWN_FAILS+=("cases_home_kind:exit=${HOME_KIND_CODE}")
+fi
+
+echo "== ⑧ 报告站三处：月报卡口径 / 四页导航 / 日报周报链与晨检站内链 =="
+SITE3_CODE=0
+node --test tests/generator/report-site-3fix.test.js || SITE3_CODE=$?
+GROUP_LINES+=("GROUP report_site_3fix exit=${SITE3_CODE}")
+if [ "$SITE3_CODE" -ne 0 ]; then
+  UNKNOWN_FAILS+=("report_site_3fix:exit=${SITE3_CODE}")
 fi
 
 if [ "${#UNKNOWN_FAILS[@]}" -ne 0 ]; then

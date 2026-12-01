@@ -9,6 +9,13 @@
  *                                [--render-map FILE] [--facts FILE]
  *   node scripts/check-report.js --cases <jsonl> [--cases-root DIR] [--data-dir D]
  *
+ * 站内链检查（晨检 report-morning-check.sh 第 3 步调用 `check-report.js daily <日期>`）：
+ *   daily 默认在内容核查之后，再核 reports/daily/github-ai-trending-<日期>.html 的全部站内链
+ *   （缺正式名 / 仅 .FAIL / 红条 / 越界任一 → exit 1，逐条打印 BAD_LINK）。
+ *   正式页不存在时跳过（晨检第 1 步已报「无正式HTML」）。
+ *   --reports-dir D 指定 reports 根（默认 REPORT_OUT_DIR 或仓库 reports/）；
+ *   --no-links 关闭；weekly/monthly 需显式 --links 才核。
+ *
  * 退出码：0 = PASS，1 = FAIL（或有用例未通过）。
  */
 
@@ -78,6 +85,8 @@ function runReport(args) {
   console.log(`数据目录：${result.dataDir}`);
   console.log(result.pass ? 'PASS' : 'FAIL');
 
+  const linkCode = runLinkCheck(level, period, args);
+
   if (!result.pass) {
     printFindings(result);
     const paths = writeFailList({
@@ -93,7 +102,35 @@ function runReport(args) {
     return 1;
   }
 
-  return 0;
+  return linkCode;
+}
+
+function formalPagePath(level, period, reportsRoot) {
+  if (level === 'daily') return path.join(reportsRoot, 'daily', `github-ai-trending-${period}.html`);
+  if (level === 'weekly') return path.join(reportsRoot, 'weekly', `github-weekly-${period}.html`);
+  if (level === 'monthly') return path.join(reportsRoot, 'monthly', `github-monthly-${period}.html`);
+  return null;
+}
+
+// 只读：核已生成正式页的站内链；返回 0 = 通过或跳过，1 = 有坏链。
+function runLinkCheck(level, period, args) {
+  if (args.options['no-links'] === true) return 0;
+  if (level !== 'daily' && args.options.links !== true) return 0;
+  const paths = require('../src/utils/path');
+  const { checkPageLinks, formatLinkReport } = require('../src/checker/site-links');
+  const reportsRoot = path.resolve(args.options['reports-dir'] || paths.reportsDir());
+  const page = formalPagePath(level, period, reportsRoot);
+  if (!page || !fs.existsSync(page)) {
+    console.log(`站内链检查：跳过（无正式页 ${page || level}）`);
+    return 0;
+  }
+  const linkResult = checkPageLinks(page, { reportsRoot });
+  for (const line of formatLinkReport(linkResult)) console.log(line);
+  if (linkResult.links.length === 0) {
+    console.log('BAD_LINK 未解析到任何站内链接');
+    return 1;
+  }
+  return linkResult.bad.length > 0 ? 1 : 0;
 }
 
 function runCases(args) {
