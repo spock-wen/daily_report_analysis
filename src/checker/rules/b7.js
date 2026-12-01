@@ -451,15 +451,22 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
       return values;
     };
     if (!comboMatched) {
-      const mainNew = mainCollect([/(\d+)\s*个\s*(?:新项目|新秀)/g, /(?:新项目|新秀)\s*(\d+)\s*个/g]);
+      // 第 4 轮（PM 裁定①，批准改 main 下限这一处）：「新秀 N 个」前补 (?<!非)，与上面取数同口径——
+      // main 把「非新秀 20 个」里的「新秀」当新秀数，报「新秀 20 + 非新秀 20 = 40」，属 main 自身缺陷。
+      // 只在两种读法都不等于总项目时才报：「非新秀 20 个，新秀 113 个」main 原读 20 + 113 = 133 放行，
+      // 补 (?<!非) 后新秀读成 113，但 main 的非新秀取数会贪婪跨到 113，单用新读法反而误报 226；
+      // 数字写错的同句仍由逐项核与逐句成对核拦下。
       const mainPrior = mainCollect([
         /(?<![\d,.])(\d+)\s*个(?:项目)?\s*(?:本月|当月)?\s*(?:之前已上榜|非新秀)/g,
         /(?:之前已上榜|非新秀)[^。；\n]{0,12}(?<![\d,.])(\d+)\s*个/g,
       ]);
+      const mainNew = mainCollect([/(\d+)\s*个\s*(?:新项目|新秀)/g, /(?<!非)(?:新项目|新秀)\s*(\d+)\s*个/g]);
+      const literalNew = mainCollect([/(\d+)\s*个\s*(?:新项目|新秀)/g, /(?:新项目|新秀)\s*(\d+)\s*个/g]);
       if (mainNew.length > 0 && mainPrior.length > 0) {
         const [n, p] = [mainNew[0], mainPrior[0]];
         const sum = n.value + p.value;
-        if (sum !== total && !exemptPair(n.offset, p.offset, sum)) {
+        const literalSum = literalNew.length > 0 ? literalNew[0].value + p.value : null;
+        if (sum !== total && literalSum !== total && !exemptPair(n.offset, p.offset, sum)) {
           push(`${n.value} 个新秀，${p.value} 个非新秀`, `新秀 ${n.value} + 非新秀 ${p.value} = ${sum}，不等于总项目 ${total}`);
         }
       }

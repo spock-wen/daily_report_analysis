@@ -296,11 +296,13 @@ test('第 4 轮措辞语料：数字写错的同类句照拦，且不跨数字 /
   }
 });
 
-test('第 4 轮：「非新秀 20 个」新取数认作非新秀 20（不报逐项错）；main 原有成对核把「新秀 20 个」也当新秀数，按下限照 main 拦', () => {
-  // 页面要求此句 PASS，但 main 64f62b9 对它 FAIL（main 的「新秀 N 个」正则匹配到「非新秀」里的「新秀」），
-  // 以 main 为下限不放行；是否接受这条 main 误报作为例外，待审核拍板（见程序员单第 4 轮）。
-  const findings = b7('非新秀 20 个');
-  assert.deepEqual(findings.map(finding => finding.message), ['新秀 20 + 非新秀 20 = 40，不等于总项目 133']);
+test('第 4 轮（PM 裁定①）：「非新秀 20 个」放行；main 原把「非新秀」里的「新秀」当新秀数，:438 已补 (?<!非)', () => {
+  for (const value of R4.NON_ROOKIE_OK) assert.deepEqual(b7(value), [], value);
+  // 数字写错的同类句仍拦；「新秀 20 个」本身仍按新秀 20 读。
+  for (const [value, source] of R4.NON_ROOKIE_WRONG) {
+    const findings = b7(value);
+    assert.ok(findings.some(finding => new RegExp(source).test(finding.message)), `${value} → ${JSON.stringify(findings)}`);
+  }
 });
 
 test('第 4 轮：其余计数类事实渲染出的数字也按两个来源比对口径', () => {
