@@ -90,12 +90,72 @@ test('月11 B7：上月口径的新秀 + 非新秀 = 上月总项目，放行', 
 });
 
 test('B7 仍拦真错数：上月拆分和不等于上月总项目、本月拆分和不等于本月总项目、口径混用', () => {
-  assert.equal(b7('结构上，上月共有 134 个项目上榜，其中新秀 99 个、非新秀 36 个。').length, 1);
+  const wrongPrev = b7('结构上，上月共有 134 个项目上榜，其中新秀 99 个、非新秀 36 个。');
+  assert.ok(wrongPrev.some(finding => /上月非新秀应为 35（prevMonthStats），实为 36/.test(finding.message)));
+  assert.ok(wrongPrev.some(finding => /不等于上月总项目 134/.test(finding.message)));
   assert.equal(b7('本月新秀 99 个、非新秀 35 个。').length, 1);
   assert.equal(b7('其中新秀 99 个、非新秀 35 个。').length, 1);
   assert.equal(b7('本月新秀 113 个，比上月的 99 个多，非新秀 21 个。').length, 1);
   assert.match(b7('本月新秀 99 个、非新秀 35 个。')[0].message, /不等于总项目 133/);
-  assert.match(b7('上月新秀 99 个、非新秀 36 个。')[0].message, /不等于上月总项目 134/);
+  assert.ok(b7('上月新秀 99 个、非新秀 36 个。').some(finding => /不等于上月总项目 134/.test(finding.message)));
+});
+
+// 工程审首轮（PR #50，2026-12-01 10:40 台北）三个反例原文：旧版 FAIL，1c7d7b8 误放行，须重新 FAIL。
+const REVIEW_COUNTEREXAMPLES = [
+  '对比上月，新秀 100 个、非新秀 34 个',
+  '上月99个新秀之外还有35个非新秀。本月新秀1个、非新秀1个。',
+  '上月新秀 134 个',
+];
+
+test('工程审反例①：上月口径逐项对上月新秀/非新秀事实，和等于上月总项目也拦', () => {
+  const findings = b7(REVIEW_COUNTEREXAMPLES[0]);
+  assert.ok(findings.some(finding => /上月新秀应为 99（prevMonthStats），实为 100/.test(finding.message)), JSON.stringify(findings));
+  assert.ok(findings.some(finding => /上月非新秀应为 35（prevMonthStats），实为 34/.test(finding.message)), JSON.stringify(findings));
+});
+
+test('工程审反例②：组合句按上月口径过后，同段其它句的成对核照做', () => {
+  const findings = b7(REVIEW_COUNTEREXAMPLES[1]);
+  assert.ok(findings.some(finding => /新秀 1 \+ 非新秀 1 = 2，不等于总项目 133/.test(finding.message)), JSON.stringify(findings));
+  assert.ok(!findings.some(finding => /99|35/.test(finding.message)), JSON.stringify(findings));
+});
+
+test('工程审反例③：上月新秀单个数也逐项对上月事实，不拿上月总项目当上限', () => {
+  const findings = b7(REVIEW_COUNTEREXAMPLES[2]);
+  assert.ok(findings.some(finding => /上月新秀应为 99（prevMonthStats），实为 134/.test(finding.message)), JSON.stringify(findings));
+});
+
+test('月11 真实句（99/35 与上月事实一致）仍放行，组合句写法同样放行', () => {
+  assert.deepEqual(b7('结构上，上月共有 134 个项目上榜，其中新秀 99 个、非新秀 35 个；本月非新秀（重复上榜）项目为 20 个，说明绝大多数注意力仍流向新面孔。'), []);
+  assert.deepEqual(b7('上月99个新秀之外还有35个非新秀。'), []);
+});
+
+test('月10 正式句「上月新秀高达 167 个，本月新秀数量大幅减少，非新秀项目为 35 个（上月为 41 个）」不新增误报', () => {
+  // 月10 口径：本月 134 个项目、新秀 99、非新秀 35；上月（9 月）208 / 167 / 41。
+  const october = {
+    stats: { totalProjects: 134 },
+    rookiesCount: 99,
+    prevMonthStats: { projects: 208, rookies: 167, priorProjects: 41 },
+  };
+  const value = '新秀方面，上月新秀高达 167 个，本月新秀数量大幅减少，非新秀项目为 35 个（上月为 41 个），老牌项目的占比提高，榜单的延续性增强。';
+  const findings = checkB7(
+    { level: 'monthly', metrics: october, brief: {}, insights: {} },
+    { kind: 'json', role: 'insights', strings: [{ path: 'monthlyTheme.detailed', value, line: 1 }] },
+  );
+  assert.deepEqual(findings, []);
+});
+
+test('月11 attempt1 原句：引本月 prior 的数字按事实 role 定口径，不因句中「上月的 N 星」误判成上月', () => {
+  const forecast = '需要警惕的是总量层面：本月合计新增 {{f4:total_month}} 星，明显低于上月的 {{f7:prev_month_total}} 星，若 12 月出现更多 {{f5:prior}} 个非新秀级别的常青项目回落，榜单换血速度可能进一步加快。';
+  const rendered = render({ nextMonthForecast: forecast });
+  const findings = checkB7(
+    { level: 'monthly', metrics: METRICS, brief: {}, insights: {}, renderMap: { entries: rendered.entries } },
+    { kind: 'json', role: 'insights', strings: [{ path: 'nextMonthForecast', value: rendered.insights.nextMonthForecast, line: 1 }] },
+  );
+  assert.deepEqual(findings, []);
+  // 同一句引的若是上月事实，仍逐项对上月事实（值来自事实表，必然一致，放行）；
+  // 去掉渲染记录只剩文本时按口径词判上月，20 对不上上月非新秀 35，照拦。
+  const textOnly = b7(rendered.insights.nextMonthForecast);
+  assert.ok(textOnly.some(finding => /上月非新秀应为 35/.test(finding.message)), JSON.stringify(textOnly));
 });
 
 test('B7 本月正确拆分照常放行', () => {
