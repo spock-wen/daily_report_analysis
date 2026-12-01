@@ -243,6 +243,20 @@ function computeMonthlyMetrics(month) {
   };
 }
 
+// 月报 stats 全集：页头、事实表和提示词共用一份。
+// MonthlyAggregator 曾只给 computeMonthlyMetrics().stats（缺 newProjects / recurringProjects /
+// top5Share），analyzer 用它建事实表，表里就没有本月「新秀数」「重复上榜」「头部集中度」，
+// 模型只能拿上月口径拼句（月11 B7/B10）。
+function buildMonthlyStats(metrics) {
+  return {
+    ...metrics.stats,
+    recurringProjects: metrics.top.filter(item => item.daysOnList >= 2).length,
+    newProjects: metrics.rookiesCount,
+    priorProjects: metrics.stats.totalProjects - metrics.rookiesCount,
+    top5Share: metrics.top5Share,
+  };
+}
+
 function enrichMonthlyBrief(brief, options = {}) {
   if (!brief) return null;
   const month = options.month || brief.month || brief.date;
@@ -250,13 +264,7 @@ function enrichMonthlyBrief(brief, options = {}) {
 
   const metrics = computeMonthlyMetrics(month);
 
-  brief.stats = {
-    ...metrics.stats,
-    recurringProjects: metrics.top.filter(item => item.daysOnList >= 2).length,
-    newProjects: metrics.rookiesCount,
-    priorProjects: metrics.stats.totalProjects - metrics.rookiesCount,
-    top5Share: metrics.top5Share,
-  };
+  brief.stats = buildMonthlyStats(metrics);
   brief.prevMonthStats = metrics.prevMonthStats;
   brief.weekThemes = metrics.weekThemes;
   brief.monthTop = metrics.monthTop;
@@ -275,4 +283,5 @@ module.exports = {
   MONTHLY_CAPTION,
   computeMonthlyMetrics,
   enrichMonthlyBrief,
+  buildMonthlyStats,
 };

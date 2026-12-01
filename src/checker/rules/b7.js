@@ -210,16 +210,51 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
     }));
   };
 
+  // 新秀 + 非新秀 的组合按口径核：两个数字都落在「上月」口径里时，和要等于上月总项目；
+  // 否则（本月、无口径词或口径混用）仍按本月总项目核。口径取数字前同一句里最近的
+  // 「上月 / 本月 / 当月」。月11 monthlyTheme.detailed「上月共 134 个项目上榜，其中新秀 99 个、
+  // 非新秀 35 个」是上月的正确拆分，此前一律按本月总项目 133 判 FAIL。
+  const prevTotal = Number.isFinite(prev.projects) && prev.projects > 0 ? prev.projects : null;
+  const SENTENCE_SEP_RE = /[。！？!?\n]/;
+  const PERIOD_MARK_RE = /上(?:个)?月|本月|当月/g;
+  const sentenceStart = (offset) => {
+    let start = offset;
+    while (start > 0 && !SENTENCE_SEP_RE.test(text[start - 1])) start -= 1;
+    return start;
+  };
+  const periodAt = (offset) => {
+    const head = text.slice(sentenceStart(offset), offset);
+    let period = 'current';
+    let mark;
+    PERIOD_MARK_RE.lastIndex = 0;
+    while ((mark = PERIOD_MARK_RE.exec(head)) !== null) {
+      period = mark[0].startsWith('上') ? 'prev' : 'current';
+    }
+    return period;
+  };
+  const expectedTotal = (...periods) => (
+    prevTotal !== null && periods.every(period => period === 'prev') ? prevTotal : total
+  );
+  const totalLabel = (expected) => (expected === total ? `总项目 ${total}` : `上月总项目 ${expected}`);
+
   const collect = (patterns) => {
     const values = [];
     let match;
     for (const re of patterns) {
       while ((match = re.exec(text)) !== null) {
         const value = Number(match[1]);
-        if (Number.isFinite(value)) values.push({ value, quote: match[0] });
+        if (Number.isFinite(value)) {
+          values.push({
+            value,
+            quote: match[0],
+            index: match.index,
+            sentence: sentenceStart(match.index),
+            period: periodAt(match.index),
+          });
+        }
       }
     }
-    return values;
+    return values.sort((left, right) => left.index - right.index);
   };
 
   if (Number.isFinite(total)) {
@@ -230,25 +265,40 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
       comboMatched = true;
       const newCount = Number(match[1]);
       const priorCount = Number(match[2]);
-      if (newCount + priorCount !== total) {
-        push(match[0], `新秀 ${newCount} + 非新秀 ${priorCount} = ${newCount + priorCount}，不等于总项目 ${total}`);
+      const expected = expectedTotal(periodAt(match.index));
+      if (newCount + priorCount !== expected) {
+        push(match[0], `新秀 ${newCount} + 非新秀 ${priorCount} = ${newCount + priorCount}，不等于${totalLabel(expected)}`);
       }
     }
 
     if (!comboMatched) {
       const newCounts = collect([
         /(\d+)\s*个\s*(?:新项目|新秀)/g,
-        /(?:新项目|新秀)\s*(\d+)\s*个/g,
+        /(?<!非)(?:新项目|新秀)\s*(\d+)\s*个/g,
       ]);
       const priorCounts = collect([
         /(?<![\d,.])(\d+)\s*个(?:项目)?\s*(?:本月|当月)?\s*(?:之前已上榜|非新秀)/g,
         /(?:之前已上榜|非新秀)[^。；\n]{0,12}(?<![\d,.])(\d+)\s*个/g,
       ]);
-      if (newCounts.length > 0 && priorCounts.length > 0) {
-        const newCount = newCounts[0].value;
-        const priorCount = priorCounts[0].value;
-        if (newCount + priorCount !== total) {
-          push(`${newCount} 个新秀，${priorCount} 个非新秀`, `新秀 ${newCount} + 非新秀 ${priorCount} = ${newCount + priorCount}，不等于总项目 ${total}`);
+      // 全文第一对（与旧行为一致）+ 每句各自的第一对。
+      const pairs = [];
+      if (newCounts.length > 0 && priorCounts.length > 0) pairs.push([newCounts[0], priorCounts[0]]);
+      const sentences = new Set();
+      for (const newItem of newCounts) {
+        if (sentences.has(newItem.sentence)) continue;
+        sentences.add(newItem.sentence);
+        const priorItem = priorCounts.find(item => item.sentence === newItem.sentence);
+        if (!priorItem) continue;
+        if (pairs.some(([n, p]) => n === newItem && p === priorItem)) continue;
+        pairs.push([newItem, priorItem]);
+      }
+      for (const [newItem, priorItem] of pairs) {
+        const expected = expectedTotal(newItem.period, priorItem.period);
+        if (newItem.value + priorItem.value !== expected) {
+          push(
+            `${newItem.value} 个新秀，${priorItem.value} 个非新秀`,
+            `新秀 ${newItem.value} + 非新秀 ${priorItem.value} = ${newItem.value + priorItem.value}，不等于${totalLabel(expected)}`
+          );
         }
       }
     }
@@ -256,13 +306,15 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
     const tooLargeRe = /(\d+)\s*个(?:本月|当月)?\s*(?:新项目|新秀|之前已上榜|非新秀)/g;
     while ((match = tooLargeRe.exec(text)) !== null) {
       const value = Number(match[1]);
-      if (value > total) push(match[0], `部分 ${value} 大于总项目 ${total}`);
+      const expected = expectedTotal(periodAt(match.index));
+      if (value > expected) push(match[0], `部分 ${value} 大于总项目 ${expected}`);
     }
 
     const tooLargeReverseRe = /(?:新项目|新秀|之前已上榜|非新秀)\s*(\d+)\s*个/g;
     while ((match = tooLargeReverseRe.exec(text)) !== null) {
       const value = Number(match[1]);
-      if (value > total) push(match[0], `部分 ${value} 大于总项目 ${total}`);
+      const expected = expectedTotal(periodAt(match.index));
+      if (value > expected) push(match[0], `部分 ${value} 大于总项目 ${expected}`);
     }
   }
 

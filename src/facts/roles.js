@@ -77,6 +77,13 @@ const SLOT_RULES = [
   { pattern: /掉榜|出局/g, roles: ['dropped'] },
   { pattern: /新上榜|新面孔(?!率)/g, roles: ['new'] },
   { pattern: /回归/g, roles: ['returned'] },
+  // 月报新秀 / 非新秀 / 重复上榜：此前没有槽，数字落到同分句后面的「新面孔」等槽
+  // （月11 nextMonthForecast「非新秀项目仅 {{f5:prior}} 个…由新面孔刷新」判成 new）。
+  // 上月口径同槽（prev_new / prev_prior）。「新秀精选」是栏目名，不开槽。
+  { pattern: /非新秀/g, roles: ['prior', 'prev_prior'] },
+  { pattern: /(?<!非)新秀(?!精选)/g, roles: ['new', 'prev_new'] },
+  // 重复上榜（两天及以上）是 recurring，不是非新秀；提示词第 7 条禁止混用。
+  { pattern: /重复上榜|两天及以上/g, roles: ['recurring'] },
   // 「连续在榜 N 个」是在榜项目个数（kept）。「连续 N 天」是天数，不是个数。
   { pattern: /连续在榜/g, roles: ['streak', 'kept'] },
   { pattern: /连续\s*(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+)\s*[天日]/g, roles: ['streak', 'appearance_days', 'days_on_list'] },
@@ -103,7 +110,12 @@ const SLOT_RULES = [
   // days_on_list：上榜 N 天 / 天上榜 / 上榜周期（FINDINGS 月09）
   // 月10 另两句用的是「天在榜」「天的在榜」，不是「天的上榜」。
   // top3_days：周报「日报上榜天数」（W44 nextWeekPoints「领先本周的 N 天」落在这个槽）。
-  { pattern: /天上榜|天的上榜|天的在榜|天在榜|上榜天数|上榜周期/g, roles: ['days_on_list', 'top3_days'] },
+  // 「N 天的在榜」数字在词前：槽起点落在数字上。只认词本身时槽起点在数字之后，
+  // 同分句若前面另有槽（月11 首次渲染：「被新面孔改写——… 本月新增 N 星并录得 M 天的在榜纪录」
+  // 三个槽两个值），最近前置槽是「本月新增」，days_on_list 被判成 month_stars。
+  { pattern: /(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+(?:\.\d+)?)\s*(?:天上榜|天的上榜|天的在榜|天在榜)/g, roles: ['days_on_list', 'top3_days'] },
+  // 数字不紧挨着时仍由词本身开槽；紧挨数字的已由上一条开槽，不重复。
+  { pattern: /(?<!(?:\}\}|\d)\s*)(?:天上榜|天的上榜|天的在榜|天在榜)|上榜天数|上榜周期/g, roles: ['days_on_list', 'top3_days'] },
   // 「上榜 N 天」数字在「上榜」后。周报 dailyTop3Notes 写 top3_days，月报写 days_on_list。
   { pattern: /上榜\s*(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+(?:\.\d+)?)\s*天/g, roles: ['days_on_list', 'top3_days'] },
   // appearance_days：周报「本周日报出现 N 天」，本周日榜出现过的项目都有这条事实，不限日报前三
