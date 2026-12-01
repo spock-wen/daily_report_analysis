@@ -247,6 +247,98 @@ test('B10 组合句「N 个新秀之外还有 {{f:prior}} 个非新秀」：数�
   assert.ok(b10(wrong, 'd', wrong.insights.d).length > 0);
 });
 
+// ── 第 4 轮：词在前时只绑定词后第一个数字（78 nopush 补跑误报「非新秀项目数为 20，另有 77 个」） ──
+const R4 = require('./monthly-2026-11-r4-cases');
+
+test('第 4 轮：78 补跑实际 monthlyTheme.detailed 原文（含渲染记录与所引事实）B7 + B10 放行', () => {
+  const ctx = { level: 'monthly', metrics: METRICS, brief: {}, insights: {}, r3: true, facts: R4.RERUN_78_FACTS, renderMap: { entries: R4.RERUN_78_ENTRIES } };
+  const doc = { kind: 'json', role: 'insights', strings: [{ path: 'monthlyTheme.detailed', value: R4.RERUN_78_DETAILED, line: 1 }] };
+  assert.deepEqual([...checkB7(ctx, doc), ...checkB10(ctx, doc)], []);
+  // 纯文本同样放行；单拎那一句也放行。
+  assert.deepEqual(b7(R4.RERUN_78_DETAILED), []);
+  assert.deepEqual(b7('本月新秀数达到 113 个，非新秀项目数为 20，另有 77 个项目实现两天及以上的重复上榜'), []);
+});
+
+test('第 4 轮措辞语料：正确句放行', () => {
+  for (const value of [
+    '非新秀项目数为 20',
+    '非新秀项目数为 20。',
+    '非新秀有 20 个',
+    '非新秀为 20 个',
+    '非新秀项目仅 20 个',
+    '本月非新秀共 20 个',
+    '本月新秀数达到 113 个',
+    '新秀数量为 113，非新秀数量为 20。',
+    '本月新秀共 113 个，非新秀共 20 个。',
+    '本月非新秀（重复上榜）项目为 20 个',
+    '本月新秀数达到 113 个，非新秀项目数为 20，另有 77 个项目实现两天及以上的重复上榜',
+    '上月新秀数为 99，非新秀项目数为 35。',
+    '新秀中有 5 个进入前十。',
+  ]) {
+    assert.deepEqual(b7(value), [], value);
+  }
+});
+
+test('第 4 轮措辞语料：数字写错的同类句照拦，且不跨数字 / 逗号去抓后面分句的数', () => {
+  const cases = [
+    ['非新秀项目数为 21', /本月非新秀应为 20（总项目 − 新秀），实为 21/],
+    ['非新秀有 35 个', /本月非新秀应为 20（总项目 − 新秀），实为 35/],
+    ['本月新秀数达到 112 个', /本月新秀应为 113（rookiesCount），实为 112/],
+    ['新秀数量为 99，非新秀数量为 35。', /本月新秀应为 113（rookiesCount），实为 99/],
+    ['本月新秀数达到 113 个，非新秀项目数为 77，另有 20 个项目实现两天及以上的重复上榜', /本月非新秀应为 20（总项目 − 新秀），实为 77/],
+    ['非新秀项目数为 21，另有 77 个项目实现两天及以上的重复上榜', /本月非新秀应为 20（总项目 − 新秀），实为 21/],
+    ['上月新秀数为 100，非新秀项目数为 34。', /上月新秀应为 99（prevMonthStats），实为 100/],
+  ];
+  for (const [value, pattern] of cases) {
+    const findings = b7(value);
+    assert.ok(findings.some(finding => pattern.test(finding.message)), `${value} → ${JSON.stringify(findings)}`);
+    assert.ok(!findings.some(finding => /实为 77/.test(finding.message)) || /为 77/.test(value), `${value} 不得抓到后一分句的 77`);
+  }
+});
+
+test('第 4 轮：「非新秀 20 个」新取数认作非新秀 20（不报逐项错）；main 原有成对核把「新秀 20 个」也当新秀数，按下限照 main 拦', () => {
+  // 页面要求此句 PASS，但 main 64f62b9 对它 FAIL（main 的「新秀 N 个」正则匹配到「非新秀」里的「新秀」），
+  // 以 main 为下限不放行；是否接受这条 main 误报作为例外，待审核拍板（见程序员单第 4 轮）。
+  const findings = b7('非新秀 20 个');
+  assert.deepEqual(findings.map(finding => finding.message), ['新秀 20 + 非新秀 20 = 40，不等于总项目 133']);
+});
+
+test('第 4 轮：其余计数类事实渲染出的数字也按两个来源比对口径', () => {
+  const ok = render({ d: '上月总项目数为 {{f6:prev_total_projects}}，本月 {{f1:total_projects}} 个。' });
+  assert.deepEqual(checkB7(
+    { level: 'monthly', metrics: METRICS, brief: {}, insights: {}, renderMap: { entries: ok.entries } },
+    { kind: 'json', role: 'insights', strings: [{ path: 'd', value: ok.insights.d, line: 1 }] },
+  ), []);
+  const wrong = render({ d: '本月总项目数为 {{f6:prev_total_projects}}。' });
+  const findings = checkB7(
+    { level: 'monthly', metrics: METRICS, brief: {}, insights: {}, renderMap: { entries: wrong.entries } },
+    { kind: 'json', role: 'insights', strings: [{ path: 'd', value: wrong.insights.d, line: 1 }] },
+  );
+  assert.ok(findings.some(finding => /口径冲突：数字 134 句中写作本月，所引事实 role=prev_total_projects（上月）/.test(finding.message)), JSON.stringify(findings));
+});
+
+test('第 4 轮：起点词「从 / 由 + 上月」只管其后第一个数字——月10 正式句「上榜项目从上月的 208 个收缩至 134 个」不误报', () => {
+  const october = { stats: { totalProjects: 134 }, rookiesCount: 99, prevMonthStats: { projects: 208, rookies: 167, priorProjects: 41 } };
+  const facts = [{ id: 'f1', value: 134, role: 'total_projects', project: null }, { id: 'f6', value: 208, role: 'prev_total_projects', project: null }];
+  const rendered = renderInsights({ insights: { d: '结构性上，本月出现了一次明显的「瘦身」：上榜项目从上月的 {{f6:prev_total_projects}} 个收缩至 {{f1:total_projects}} 个，但新增星合计反而上升。' }, facts, projects: [], level: 'monthly', period: '2026-10' });
+  assert.deepEqual(checkB7(
+    { level: 'monthly', metrics: october, brief: {}, insights: {}, renderMap: { entries: rendered.entries } },
+    { kind: 'json', role: 'insights', strings: [{ path: 'd', value: rendered.insights.d, line: 1 }] },
+  ), []);
+});
+
+// 测试单第 3 轮自补例 X1–X15、C1–C6：带渲染记录（B7 + B10）结果须与期望一致；纯文本 B7 也须一致，
+// 唯一例外 X12 纯文本：「非新秀较上月减少，仅 35 个」的 35 在逗号后，第 4 轮起不跨逗号取数，纯文本下不再认作非新秀数
+// （main 同样 PASS，不破下限）；带渲染记录时仍由 role=prev_prior 与「未写口径按本月读」冲突拦下。
+for (const [id, expect, desc, text, entries] of R4.QA_ROUND3_CASES) {
+  test(`测试单第 3 轮 ${id}（${desc}）→ ${expect}`, () => {
+    const withRole = qaCheck(text, entries.length ? entries.map(entry => ({ ...entry })) : null);
+    assert.equal(withRole.length > 0 ? 'FAIL' : 'PASS', expect, JSON.stringify(withRole));
+    const textOnly = qaCheck(text, null);
+    assert.equal(textOnly.length > 0 ? 'FAIL' : 'PASS', id === 'X12' ? 'PASS' : expect, JSON.stringify(textOnly));
+  });
+}
+
 test('月报 stats 全集进事实表：新秀数、重复上榜、头部集中度都有本月事实', () => {
   const metrics = {
     stats: { totalProjects: 3, aiProjects: 1, avgStars: '1k', newStarsTotal: 30, priorProjects: 1 },

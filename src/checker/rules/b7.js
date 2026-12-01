@@ -194,7 +194,8 @@ function checkHtml(ctx, doc) {
 //      即上月，new / prior / total_projects / recurring 即本月；没有渲染记录或 role 不属上述集合则无此来源。
 //   B. 句中口径（读者看到的口径）：「上月 / 上个月」为上月，「本月 / 当月」为本月（「本月之前已上榜」里的
 //      「本月」是分类名，不算口径词）。绑定方式只有两种：
-//      - 比较参照：口径词紧跟在比较词（比 / 较 / 相比 / 对比 / 低于 / 高于 / 少于 / 多于 / 超过 / 不及 / 同比 / 环比）
+//      - 比较参照：口径词紧跟在比较词（比 / 较 / 相比 / 对比 / 低于 / 高于 / 少于 / 多于 / 超过 / 不及 / 同比 / 环比；
+//        第 4 轮补起点词「从 / 由」：「从上月的 208 个收缩至 134 个」的「上月」只管 208）
 //        之后，或写成「与 / 和 / 跟 / 同 + 口径词 + 相比 / 比较 / 对比 / 相较 / 比」，如「比上月的 99 个新秀」
 //        「低于上月的 741908 星」：它只绑定同一分句（，、；。等为界）里其后的第一个数字，即参照数本身，
 //        其它数字一概不受它影响；同分句后面没有数字（「对比上月，新秀 100 个」「与上月相比，新秀 99 个」）
@@ -216,7 +217,7 @@ function checkHtml(ctx, doc) {
 const PREV_COUNT_ROLES = new Set(['prev_new', 'prev_prior', 'prev_total_projects']);
 const CURRENT_COUNT_ROLES = new Set(['new', 'prior', 'total_projects', 'recurring']);
 const PERIOD_WORD_RE = /上(?:个)?月(?![初中底末])|(?:本|当)月(?!之前|以前|[初中底末])|上旬|中旬|下旬|(?:[上本当]月|\d+\s*月)?(?:月初|月中|月底|月末)|首周|第\s*[一二三四五1-5]\s*周|前\s*\d+\s*[天日]/g;
-const COMPARATOR_RE = /(?:比|较|相比|对比|低于|高于|少于|多于|超过|不及|同比|环比)\s*$/;
+const COMPARATOR_RE = /(?:比|较|相比|对比|低于|高于|少于|多于|超过|不及|同比|环比|从|由)\s*$/;
 const PAIRED_COMPARATOR_BEFORE_RE = /[与和跟同]\s*$/;
 const PAIRED_COMPARATOR_AFTER_RE = /^\s*(?:相比|比较|对比|相较|比)/;
 const SENTENCE_SEP_RE = /[。！？!?；;\n]/;
@@ -348,13 +349,20 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
       }
     }
   };
+  // 词在前时只绑定词后的第一个数字（PR #50 第 4 轮）：词与数字之间只许出现可选括注（「（重复上榜）」）、
+  // 「项目 / 数 / 数量 / 总数」和连接词（为 / 达到 / 是 / 有 / 共 / 仅 / 约 / 合计 / 增至…），不跨数字、不跨逗号；
+  // 数字后面要么是「个」，要么是分句 / 句子结束。「非新秀项目数为 20，另有 77 个…」绑定 20，不会跳到 77；
+  // 「新秀中有 5 个进入前十」这类词后不是数量连接的，不当作新秀数。
+  const BIND_AFTER = String.raw`(?:[（(][^（）()\d，,、；;。！？!?\n]{0,10}[）)])?\s*(?:项目)?(?:数量|总数|数)?\s*`
+    + String.raw`(?:为|达到|达|是|有|共有|共|仅有|仅为|仅|只有|约|合计|增至|降至|减至)?\s*`
+    + String.raw`(?<![\d,.])(\d+)(?![\d.])(?=\s*(?:个|[，,、；;。！？!?）)\n]|$))`;
   addMentions([
     /(?<![\d,.])(\d+)\s*个(?:项目)?\s*(?:本月|当月)?\s*(?:之前已上榜|非新秀)/g,
-    /(?:之前已上榜|非新秀)[^。；\n]{0,12}(?<![\d,.])(\d+)\s*个/g,
+    new RegExp(String.raw`(?:之前已上榜|非新秀)` + BIND_AFTER, 'g'),
   ], 'prior');
   addMentions([
-    /(\d+)\s*个\s*(?:新项目|新秀)/g,
-    /(?<!非)(?:新项目|新秀)\s*(\d+)\s*个/g,
+    /(\d+)\s*个\s*(?:新项目|新秀)(?!精选)/g,
+    new RegExp(String.raw`(?<!非)(?:新项目|新秀)(?!精选)` + BIND_AFTER, 'g'),
   ], 'new');
   const ordered = [...mentions.values()].sort((left, right) => left.valueOffset - right.valueOffset);
   const prevFact = kind => (kind === 'new' ? prevNew : prevPrior);
@@ -367,6 +375,17 @@ function checkMonthlyCombinations(ctx, doc, item, findings) {
     const written = scope.fromText === 'prev' ? '句中写作上月'
       : (scope.fromText === 'partial' ? '句中写作月内分段' : (scope.fromText ? '句中写作本月' : '句中未写口径（按本月读）'));
     push(mention.quote, `口径冲突：${label(mention.kind)} ${mention.value} ${written}，所引事实 role=${scope.role}（${scope.fromRole === 'prev' ? '上月' : '本月'}）`);
+  }
+  // 1b) 其余由计数类事实渲染出的数字（总项目、重复上榜，及未被上面取数认作新秀 / 非新秀的数）同样两个来源比对：
+  //     「非新秀较上月减少，仅 {{f9:prev_prior}} 个」里 35 没写上月口径，按本月读，与 role=prev_prior 冲突。
+  for (const [offset, role] of roleByOffset) {
+    if (mentions.has(offset) || !(PREV_COUNT_ROLES.has(role) || CURRENT_COUNT_ROLES.has(role))) continue;
+    const scope = scopeOf(offset);
+    if (!scope.conflict) continue;
+    const value = (/^\d[\d,]*/.exec(text.slice(offset)) || [''])[0];
+    const written = scope.fromText === 'prev' ? '句中写作上月'
+      : (scope.fromText === 'partial' ? '句中写作月内分段' : (scope.fromText ? '句中写作本月' : '句中未写口径（按本月读）'));
+    push(text.slice(offset, offset + value.length + 2), `口径冲突：数字 ${value} ${written}，所引事实 role=${role}（${scope.fromRole === 'prev' ? '上月' : '本月'}）`);
   }
   // 2) 逐项对事实：上月口径对 prevMonthStats，本月口径对本月新秀 / 非新秀。
   const currentFact = kind => (kind === 'new' ? rookies : prior);
