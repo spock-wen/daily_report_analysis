@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const logger = require('../../utils/logger');
-const { computeMonthlyMetrics } = require('../../metrics');
+const { computeMonthlyMetrics, buildMonthlyStats } = require('../../metrics');
 const { stripProjectAnalysis } = require('../../render/strip-boilerplate');
 
 /**
@@ -45,7 +45,7 @@ class MonthlyAggregator {
       weeklyDataList,
       aggregation,
       metrics,
-      stats: metrics.stats,
+      stats: buildMonthlyStats(metrics),
       prevMonthStats: metrics.prevMonthStats,
       weekThemes: metrics.weekThemes,
       monthTop: metrics.monthTop,

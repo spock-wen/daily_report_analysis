@@ -15,4 +15,5 @@ module.exports = {
   enrichWeeklyBrief: weekly.enrichWeeklyBrief,
   computeMonthlyMetrics: monthly.computeMonthlyMetrics,
   enrichMonthlyBrief: monthly.enrichMonthlyBrief,
+  buildMonthlyStats: monthly.buildMonthlyStats,
 };
