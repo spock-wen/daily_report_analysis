@@ -24,7 +24,7 @@ const {
   renderWeekTopSvg,
   weekTopFootnote,
 } = require('./wmh-svg-charts');
-const { latestReportHref, latestReaderPeriodHref } = require('./report-nav');
+const { readerNavPaths } = require('./report-nav');
 
 const TEMPLATE_PATH = nodePath.join(TEMPLATE_DIR, 'weekly.mustache');
 
@@ -250,12 +250,11 @@ function buildViewModel(data) {
     };
   });
 
-  const paths = {
-    home: '../index.html',
-    daily: latestReportHref('daily', { prefix: '../', fallbackId: startDate || null }),
-    weekly: latestReportHref('weekly', { prefix: '../', fallbackId: week }),
-    monthly: latestReaderPeriodHref('monthly', { prefix: '../' }) || '',
-  };
+  // 四页导航同一套（readerPeriodHref）；PASS 页把本期当作已发布，FAIL 审阅页不算。
+  const paths = readerNavPaths({
+    prefix: '../',
+    self: data.isFail === true ? null : { kind: 'weekly', id: week },
+  });
 
   const topRows = sorted.slice(0, 10).map(p => ({
     fullName: projectKey(p),

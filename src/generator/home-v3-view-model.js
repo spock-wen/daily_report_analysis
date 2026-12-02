@@ -15,7 +15,7 @@ const {
 const {
   homePeriodKind,
   readerPeriodHref,
-  latestReaderPeriodHref,
+  readerNavPaths,
 } = require('./report-nav');
 
 const TEMPLATE_PATH = nodePath.join(TEMPLATE_DIR, 'home.mustache');
@@ -146,12 +146,8 @@ function buildViewModel(reportsData) {
       };
     });
 
-  const paths = {
-    home: 'index.html',
-    daily: latestReaderPeriodHref('daily') || '',
-    weekly: latestReaderPeriodHref('weekly') || '',
-    monthly: latestReaderPeriodHref('monthly') || '',
-  };
+  // 四页导航同一套：readerNavPaths（readerPeriodHref 口径）。
+  const paths = readerNavPaths({ prefix: '' });
 
   const now = new Date();
   const stamp = now.toLocaleString('zh-CN', { timeZone: 'Asia/Singapore', hour12: false });

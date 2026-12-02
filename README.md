@@ -93,6 +93,7 @@ node scripts/check-report.js --cases /home/box/shared/report-redesign/refactor/c
 ```
 
 - 退出码：`0` PASS；`1` FAIL（或有用例未通过）；`2` 参数错误。
+- `daily` 还会核已生成的 `reports/daily/github-ai-trending-<日期>.html` 全部站内链（晨检第 3 步即调用此命令）：缺正式名 / 仅 `.FAIL` / 红条 / 越界任一命中打印 `BAD_LINK` 并退出 1；正式页不存在时跳过。`--reports-dir D` 指定 reports 根，`--no-links` 关闭，周/月报加 `--links` 才核。
 - 常规模式把 FAIL 清单写到 `<data-dir>/../check/check-<level>-<period>.{json,md}`，每条含文件、行号、字段、原句、规则 ID 和说明。
 - `--cases` 读取 jsonl（每行 `id, rule_id, expect, file, line, quote, expected_hit_fields, source`），用例文件路径相对 `--cases-root`（默认 `/home/box/shared/report-redesign`）；`line: null` 表示整份文档级检查。
 - 覆盖规则：A1、A2、A5、B3、B4、B5、B7、B8、B10、B12、B13、B15、B16、B18、C1、C2、C3、C4、C5、D2（NAME）。
