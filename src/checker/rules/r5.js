@@ -744,14 +744,101 @@ function checkProjectBlurbs(json, doc, findings) {
   }
 }
 
+function hasLetterAndDigit(text) {
+  return /[A-Za-z]/.test(text) && /\d/.test(text);
+}
+
+// 只认程序侧已经知道的仓库：事实表、当期 brief、生成端 VM、调用方给的白名单。
+// 不认 insights.projects。那是模型可写的，不能靠自己造一个带数字的仓库名把数字洗白。
+function collectKnownRepoNames(ctx) {
+  const names = new Set();
+  const addRaw = (raw) => {
+    const name = cleanRepoName(typeof raw === 'string' ? raw : '');
+    if (name) names.add(name);
+  };
+  const addMany = (list) => {
+    if (Array.isArray(list)) {
+      for (const item of list) addRaw(item);
+    } else if (list instanceof Set) {
+      for (const item of list) addRaw(item);
+    }
+  };
+  const addProject = (project) => {
+    if (!project) return;
+    if (typeof project === 'string') {
+      addRaw(project);
+      return;
+    }
+    if (typeof project !== 'object') return;
+    addRaw(project.fullName || project.repo || project.project || '');
+  };
+
+  addMany(ctx?.allowedFullNames);
+  addMany(ctx?.fullNames);
+  for (const fact of factList(ctx)) {
+    if (!fact) continue;
+    addRaw(fact.fullName || fact.repo || fact.project || '');
+  }
+  for (const project of ctx?.facts?.projects || []) addProject(project);
+  for (const project of ctx?.brief?.projects || []) addProject(project);
+  for (const project of ctx?.brief?.trending_repos || []) addProject(project);
+  for (const dropped of ctx?.brief?.dailyDiff?.dropped || []) addProject(dropped);
+  const vm = ctx?.viewModel;
+  if (vm && typeof vm === 'object') {
+    for (const project of vm.projects || []) addProject(project);
+    if (typeof vm.hero?.topProject === 'string') addRaw(vm.hero.topProject);
+  }
+  return names;
+}
+
+// 只涂掉「嵌在仓库名里」的数字。纯数字的 owner/repo 段不单独涂，
+// 否则旁边同值的星数（如仓库 foo/99999，正文另写 99999 星）会被一起放掉。
+function repoMaskTokens(names) {
+  const tokens = new Set();
+  for (const raw of names) {
+    const name = cleanRepoName(raw);
+    if (!name || !/\d/.test(name)) continue;
+    const slash = name.indexOf('/');
+    if (slash > 0) {
+      tokens.add(name);
+      const owner = name.slice(0, slash);
+      const repo = name.slice(slash + 1);
+      if (hasLetterAndDigit(owner)) tokens.add(owner);
+      if (hasLetterAndDigit(repo)) tokens.add(repo);
+      continue;
+    }
+    if (hasLetterAndDigit(name)) tokens.add(name);
+  }
+  return [...tokens].sort((left, right) => right.length - left.length);
+}
+
+function escapeRepoToken(text) {
+  return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function maskKnownRepoNames(text, ctx) {
+  if (!text || typeof text !== 'string') return '';
+  const tokens = repoMaskTokens(collectKnownRepoNames(ctx));
+  if (tokens.length === 0) return text;
+  let masked = text;
+  for (const token of tokens) {
+    const pattern = new RegExp(`(?<![A-Za-z0-9_.-])${escapeRepoToken(token)}(?![A-Za-z0-9_.-])`, 'g');
+    masked = masked.replace(pattern, match => ' '.repeat(match.length));
+  }
+  return masked;
+}
+
+function scanPageNumbers(text, ctx) {
+  return extractNumbers(maskKnownRepoNames(maskDateTimes(text), ctx));
+}
+
 function checkNumbers(json, ctx, doc, findings) {
   const entries = renderEntries(json);
   const known = buildKnownSourceNumberSet(ctx, json);
 
   for (const field of textFields(json)) {
     if (!field.text) continue;
-    const cleanText = maskDateTimes(field.text);
-    const numbers = extractNumbers(cleanText);
+    const numbers = scanPageNumbers(field.text, ctx);
     if (numbers.length === 0) continue;
     for (const number of numbers) {
       if (!isAiSlotPath(field.path) && isKnownNumber(known, number)) continue;
@@ -1642,8 +1729,8 @@ function checkThreeDigitNumbersInFacts(json, ctx, doc, findings) {
 
   for (const field of fields) {
     if (!field.text) continue;
-    const cleanText = maskDateTimes(field.text);
-    const numbers = extractNumbers(cleanText);
+    // 先涂掉已知仓库全名，再抽 ≥3 位数字。Niko1221 里的 1221 不是指标。
+    const numbers = scanPageNumbers(field.text, ctx);
     for (const num of numbers) {
       const norm = normalizeNumberText(num);
       const parsed = toNumber(num) ?? parseMetricNumber(num);
