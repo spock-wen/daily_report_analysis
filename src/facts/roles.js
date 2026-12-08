@@ -102,10 +102,12 @@ const SLOT_RULES = [
   // 月10 monthlyTheme.detailed：{{f8:top5_share}} 被「本月新增」最近槽抢走。
   { pattern: /头部集中度|占本月新增星的比例/g, roles: ['top5_share', 'prev_top5_share'] },
   { pattern: /本月新增(?!星的比例)/g, roles: ['month_stars', 'total_month'] },
-  // 「贡献 N 星的新增」：数字在前。与「天的上榜」同句时必须单独成槽，
-  // 否则最近槽会把 month_stars 判成 days_on_list（月10 trendEvolution[0].analysis）。
+  { pattern: /本月的\s*(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+(?:\.\d+)?)\s*星/g, roles: ['month_stars'] },
+  // 「贡献 N 星的新增」：数字在前。与「天的上榜」「新面孔」同句时槽起点必须落在数字上，
+  // 否则最近槽会把 month_stars 判成 days_on_list（月10）或 new（月11「作为新面孔以 N 星的新增」）。
   // 不写「新增星」，避免碰到夹具里的「当日新增星合计」。
-  { pattern: /星的新增/g, roles: ['today_stars', 'total_today', 'max_today', 'week_stars', 'total_week', 'month_stars', 'total_month'] },
+  { pattern: /(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+(?:\.\d+)?)\s*星的新增/g, roles: ['today_stars', 'total_today', 'max_today', 'week_stars', 'total_week', 'month_stars', 'total_month'] },
+  { pattern: /(?<!(?:\}\}|\d)\s*)星的新增/g, roles: ['today_stars', 'total_today', 'max_today', 'week_stars', 'total_week', 'month_stars', 'total_month'] },
   // 「中新增 N 星」：数字在「新增」后。与「天上榜」同句时必须单独成槽，
   // 否则最近槽会把 month_stars 判成 days_on_list（月10 longTermValue[0].oneSentence）。
   // 前面已有「本月/本周/今日/当日/单日/当天/合计/日报」时不重复开槽，免得盖住更窄的槽。
@@ -136,11 +138,11 @@ const SLOT_RULES = [
   // 「平均累计 N 星 / 平均 Stars 为 N」是平均星数（avg_stars），不是单项目累计星。
   // 此前这个句式没有槽，「平均累计」的「累计」被 stars 槽抢走（W46 65 试跑第 1 次 PH1）。
   // 下面的「累计」槽对「平均…累计」不再开槽，数字落在这条平均槽里。
-  { pattern: /平均(?:项目)?(?:累计)?\s*(?:Stars?|星数|星标数?)?\s*(?:为|达到?|约|是)?\s*(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+(?:\.\d+)?)/g, roles: ['avg_stars', 'prev_avg_stars', 'avg7_avg_stars', 'mom_avg_stars'] },
-  // 「平均每个项目 / 平均每项目」本身是平均星数的修饰语：这里给它自己的槽（只认平均类 role），
+  { pattern: /平均(?:项目)?(?:累计|积累|累积)?(?:拥有|具备|获得)?\s*(?:Stars?|星数|星标数?)?\s*(?:为|达到?|约|是)?\s*(?:\{\{f\d+:[a-z0-9_]+\}\}|\d+(?:\.\d+)?)/g, roles: ['avg_stars', 'prev_avg_stars', 'avg7_avg_stars', 'mom_avg_stars'] },
+  // 「平均每个项目 / 平均每项目 / 平均每个上榜项目」本身是平均星数的修饰语：这里给它自己的槽（只认平均类 role），
   // 其后的数字（「累计」「为」「达到」等任意连接词之后）仍要核 role，不能因为摘掉了「个项目」槽而无槽。
-  { pattern: /平均每个项目|平均每项目/g, roles: ['avg_stars', 'prev_avg_stars', 'avg7_avg_stars', 'mom_avg_stars'] },
-  { pattern: /(?<!平均|平均每个项目|平均每项目|平均项目)累计(?!\s*(?:\{\{f\d+:days_on_list\}\}|\d+(?:\.\d+)?)\s*天)/g, roles: ['stars'] },
+  { pattern: /平均每个(?:上榜)?项目|平均每项目/g, roles: ['avg_stars', 'prev_avg_stars', 'avg7_avg_stars', 'mom_avg_stars'] },
+  { pattern: /(?<!平均|平均每个项目|平均每个上榜项目|平均每项目|平均项目)(?:累计|积累|累积)(?!\s*(?:\{\{f\d+:days_on_list\}\}|\d+(?:\.\d+)?)\s*天)/g, roles: ['stars'] },
   // 「N 个 Fork」数字在前：槽起点落在数字上，才压得过同分句前面的「累计」槽
   // （本机 glm-5.3-flash 生成：「其累计 N 星与 M 个 Fork」的 M 被累计槽抢走）。
   // 「个 Fork」不再由下一条重复开槽，免得同句槽数与值数对不上。
